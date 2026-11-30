@@ -41,6 +41,10 @@ deiner Nähe eine Tankstelle unter deinem Wunschpreis liegt. Funktioniert für I
    `https://api.telegram.org/botTOKEN/getUpdates`
    Dort steht `"chat":{"id":123456789` – diese Zahl ist deine **Chat-ID**.
 
+> **Neu:** Ort, Sorte, Umkreis und Wunschpreis kannst du jetzt direkt in der App unter
+> **Mehr → Preis-Alarm** einstellen (mit dem Code aus `/code`). Die `ALARM_*`-Variablen unten
+> sind dann nicht mehr nötig – nur noch `TELEGRAM_TOKEN` und `TELEGRAM_CHAT_ID`.
+
 ## B) Worker in Cloudflare erweitern
 
 1. **dash.cloudflare.com** → **Workers und Pages** → **tankbuch-proxy**.

@@ -42,7 +42,7 @@ export default {
     const origin = request.headers.get('Origin');
     const cors = {
       'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
-      'Access-Control-Allow-Methods': 'GET, PUT, DELETE',
+      'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE',
       'Access-Control-Allow-Headers': 'Content-Type, X-Auth, X-Invite, X-Bot-Code',
       'X-Content-Type-Options': 'nosniff',
       'Access-Control-Max-Age': '86400',
@@ -59,6 +59,8 @@ export default {
 
     // Termine für die Telegram-Erinnerung (nur mit dem Code aus /code im Bot)
     if (file === 'reminders') return remindersApi(request, env, cors);
+    // Preis-Alarm aus der App einstellen / testen (nur mit dem Code aus /code)
+    if (file === 'alarm-config' || file === 'alarm-run') return alarmApi(request, env, cors, file);
     // gesammelter Preisverlauf (öffentliche Preise, nur lesen)
     if (file === 'history' && request.method === 'GET') {
       const h = env.TANKBUCH_KV ? await env.TANKBUCH_KV.get('hist', 'json') : null;
@@ -149,17 +151,22 @@ async function stationsNear(pos, rad, fuel) {
 const stationLines = list => list.slice(0, 5).map((x, i) =>
   `${i ? '•' : '🏆'} <b>${fmt(x.price)} €</b> – ${esc(x.name)}\n   ${esc(x.addr)} · ${x.dist.toFixed(1).replace('.', ',')} km · ` +
   `<a href="https://www.google.com/maps/dir/?api=1&destination=${x.lat},${x.lng}">Route</a>`).join('\n');
-function settings(env) {
-  const pos = { lat: parseFloat(env.ALARM_LAT), lng: parseFloat(env.ALARM_LNG) };
+// Einstellungen: aus der App (KV „alarm“) – sonst aus den Variablen im Cloudflare-Dashboard
+async function settings(env) {
+  const a = env.TANKBUCH_KV ? (await env.TANKBUCH_KV.get('alarm', 'json')) || {} : {};
+  const pick = (x, y) => x !== undefined && x !== null && x !== '' ? x : y;
+  const pos = { lat: parseFloat(pick(a.lat, env.ALARM_LAT)), lng: parseFloat(pick(a.lng, env.ALARM_LNG)) };
   if (!Number.isFinite(pos.lat) || !Number.isFinite(pos.lng) || Math.abs(pos.lat) > 90 || Math.abs(pos.lng) > 180)
-    throw new Error('ALARM_LAT / ALARM_LNG fehlen oder sind ungültig (mit Punkt schreiben, z. B. 46.651)');
-  return { pos, rad: Math.min(100, parseFloat(env.ALARM_RADIUS) || 10), fuel: /^(gasolio|diesel|d)$/i.test(env.ALARM_FUEL || '') ? 'd' : 'b',
-    max: parseFloat(String(env.ALARM_MAX_PRICE || '').replace(',', '.')) };
+    throw new Error('Noch kein Ort für den Preis-Alarm – in der App unter Mehr → Preis-Alarm einstellen');
+  return { pos, rad: Math.min(100, parseFloat(pick(a.rad, env.ALARM_RADIUS)) || 10),
+    fuel: /^(gasolio|diesel|d)$/i.test(String(pick(a.fuel, env.ALARM_FUEL || ''))) ? 'd' : 'b',
+    max: parseFloat(String(pick(a.max, env.ALARM_MAX_PRICE || '')).replace(',', '.')), on: a.on !== false };
 }
 
 async function runAlarm(env, isTest) {
   if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID) throw new Error('TELEGRAM_TOKEN oder TELEGRAM_CHAT_ID fehlt');
-  const { pos, rad, fuel, max } = settings(env);
+  const { pos, rad, fuel, max, on } = await settings(env);
+  if (!on && !isTest) return 'Preis-Alarm ist ausgeschaltet';
   const { list, stand } = await stationsNear(pos, rad, fuel);
   const sorte = fuel === 'd' ? 'Diesel' : 'Benzin';
   const hits = Number.isFinite(max) ? list.filter(x => x.price <= max) : list;
@@ -216,7 +223,7 @@ async function botUpdate(request, env) {
   const reply = (t, extra = {}) => tg(env, 'sendMessage', { chat_id: m.chat.id, text: t, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: KEYBOARD, ...extra }).catch(() => {});
   if (String(m.chat.id) !== String(env.TELEGRAM_CHAT_ID)) { await reply('🔒 Dieser Bot ist privat.', { reply_markup: { remove_keyboard: true } }); return ok; }
   try {
-    const cfg = settings(env);
+    const cfg = await settings(env);
     let pos = cfg.pos, fuel = cfg.fuel, where = 'bei dir zuhause';
     if (m.location) { pos = { lat: m.location.latitude, lng: m.location.longitude }; where = 'an deinem Standort'; }
     else {
@@ -340,7 +347,7 @@ async function runReminders(env) {
 /* ---------- Preisverlauf: jeden Morgen die Preise rund um den Heimatort sammeln ---------- */
 async function recordHistory(env) {
   if (!env.TANKBUCH_KV) return;
-  let cfg; try { cfg = settings(env); } catch { return; }
+  let cfg; try { cfg = await settings(env); } catch { return; }
   const day = romeToday();
   const h = (await env.TANKBUCH_KV.get('hist', 'json')) || { stations: {} };
   if (h.day === day) return;                                // heute schon gesammelt
@@ -367,4 +374,26 @@ async function recordHistory(env) {
   }
   h.day = day; h.fuel = cfg.fuel;
   await env.TANKBUCH_KV.put('hist', JSON.stringify(h));
+}
+
+/* ---------- Preis-Alarm aus der App einstellen ---------- */
+async function alarmApi(request, env, cors, file) {
+  if (!env.TANKBUCH_KV || !env.TELEGRAM_TOKEN) return json({ error: 'Im Worker nicht eingerichtet (TANKBUCH_KV / TELEGRAM_TOKEN)' }, 503, cors);
+  if (!same(request.headers.get('X-Bot-Code') || '', await reminderCode(env))) return json({ error: 'Code falsch – schreib deinem Bot /code' }, 401, cors);
+  if (file === 'alarm-run') {
+    if (request.method !== 'POST') return json({ error: 'Methode nicht erlaubt' }, 405, cors);
+    try { return json({ ok: true, msg: await runAlarm(env, true) }, 200, cors); }
+    catch (e) { return json({ error: String(e.message).slice(0, 200) }, 400, cors); }
+  }
+  if (request.method === 'GET') return json((await env.TANKBUCH_KV.get('alarm', 'json')) || {}, 200, cors);
+  if (request.method !== 'PUT') return json({ error: 'Methode nicht erlaubt' }, 405, cors);
+  if (+(request.headers.get('Content-Length') || 0) > 2000) return json({ error: 'Zu groß' }, 413, cors);
+  let b; try { b = JSON.parse(await request.text()); } catch { return json({ error: 'Ungültige Daten' }, 400, cors); }
+  const lat = +b.lat, lng = +b.lng, rad = +b.rad, max = b.max === null || b.max === '' ? null : +b.max;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return json({ error: 'Ort fehlt oder ungültig' }, 400, cors);
+  if (max !== null && !(max > 0.5 && max < 4)) return json({ error: 'Wunschpreis bitte zwischen 0,50 und 4,00 €' }, 400, cors);
+  const a = { on: b.on !== false, lat: Math.round(lat * 1000) / 1000, lng: Math.round(lng * 1000) / 1000,
+    rad: [5, 10, 25, 50].includes(rad) ? rad : 10, fuel: b.fuel === 'd' ? 'd' : 'b', max, at: new Date().toISOString() };
+  await env.TANKBUCH_KV.put('alarm', JSON.stringify(a));
+  return json({ ok: true, alarm: a }, 200, cors);
 }

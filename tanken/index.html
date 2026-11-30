@@ -640,18 +640,38 @@ body:not(.tab-home) .top { padding-bottom: 12px; border-radius: 0 0 22px 22px; }
   <div class="pnav"><button class="back" type="button" data-back>‹ Mehr</button><span class="ptitle">Preis-Alarm</span><span></span></div>
   <div class="pbody">
     <div class="card" id="alarmCard">
-      <h2>🔔 Preis-Alarm per Telegram</h2>
-      <p class="note">Dein Cloudflare-Worker schaut jeden Morgen in die Preise und schickt dir eine Telegram-Nachricht, wenn in deiner Nähe eine Tankstelle unter deinem Wunschpreis liegt – auch wenn die App geschlossen ist. Einrichten: Anleitung <a href="https://github.com/LordGrim96/karte/blob/main/cloudflare/ANLEITUNG.md" target="_blank" rel="noopener">cloudflare/ANLEITUNG.md</a> (Teil 2).</p>
-      <button class="btn sec full" id="alarmPos" type="button">📍 Meine Koordinaten für den Alarm anzeigen</button>
-      <p class="note" id="alarmPosOut" style="margin:8px 0 0" hidden></p>
+      <h2>Preis-Alarm</h2>
+      <p class="note">Dein Telegram-Bot schaut jeden Morgen in die Preise und schreibt dir, wenn es in deiner Nähe günstig ist – auch wenn die App zu ist.</p>
+      <label class="flab" for="tgCode">1. Verbindung: Code vom Bot</label>
+      <input class="inp" id="tgCode" autocomplete="off" spellcheck="false" placeholder="Schreib deinem Bot /code – 16 Zeichen">
+      <p class="note" style="margin:5px 0 0">Nur einmal nötig. Der Code gilt auch für die Termin-Erinnerungen.</p>
+    </div>
+    <div class="card">
+      <h2>Täglicher Alarm</h2>
+      <div class="row" style="margin-bottom:6px"><span><b>Täglicher Preis-Alarm</b></span><label class="switch"><input type="checkbox" id="alOn" checked><span></span></label></div>
+      <label class="flab">Ort</label>
+      <div class="stack" style="grid-template-columns:1fr 1fr">
+        <button class="btn sec" id="alGps" type="button">📍 Hier</button>
+        <button class="btn sec" id="alHome" type="button">🏠 Wie Spritpreise</button>
+      </div>
+      <p class="note" id="alPlace" style="margin:6px 0 0"></p>
+      <label class="flab">Sorte</label>
+      <div class="seg" id="alFuel" style="margin:0"><button type="button" data-f="b">Benzin</button><button type="button" data-f="d">Diesel</button></div>
+      <label class="flab">Umkreis</label>
+      <div class="seg" id="alRad" style="grid-template-columns:repeat(4,1fr);margin:0"><button type="button" data-r="5">5 km</button><button type="button" data-r="10">10 km</button><button type="button" data-r="25">25 km</button><button type="button" data-r="50">50 km</button></div>
+      <label class="flab" for="alMax">Nur melden, wenn günstiger als (optional)</label>
+      <div class="rowin"><input class="inp" id="alMax" inputmode="decimal" placeholder="z. B. 1,75 – leer = jeden Tag die günstigsten"><span style="align-self:center;color:var(--dim)">€/l</span></div>
+      <div class="stack" style="margin-top:14px">
+        <button class="btn" id="alSave" type="button">Speichern</button>
+        <button class="btn sec" id="alTest" type="button">🧪 Jetzt testen – Nachricht schicken</button>
+      </div>
+      <p class="note" id="alState" style="margin:8px 0 0"></p>
     </div>
     <div class="card">
       <h2>Termin-Erinnerungen</h2>
-      <p class="note">Dein Telegram-Bot erinnert dich an Revision, Bollo &amp; Co. – 14, 7, 3 und 1 Tag vorher und am Tag selbst, auch wenn die App zu ist. Dafür schickt die App nur <b>Bezeichnung, Datum und Betrag</b> deiner Termine an deinen Worker (keine Tankdaten).</p>
+      <p class="note">Der Bot erinnert dich an Revision, Bollo &amp; Co. – 14, 7, 3 und 1 Tag vorher und am Tag selbst. Dafür schickt die App nur <b>Bezeichnung, Datum und Betrag</b> deiner Termine (keine Tankdaten).</p>
       <div class="row" style="margin-bottom:10px"><span>Termine an Telegram senden</span><label class="switch"><input type="checkbox" id="tgOn"><span></span></label></div>
-      <label class="flab" for="tgCode">Code (schreib deinem Bot <b>/code</b>)</label>
-      <input class="inp" id="tgCode" autocomplete="off" spellcheck="false" placeholder="16 Zeichen, z. B. 2e78b0605e394fab">
-      <button class="btn sec full" id="tgSend" type="button" style="margin-top:10px">Termine jetzt senden</button>
+      <button class="btn sec full" id="tgSend" type="button">Termine jetzt senden</button>
       <p class="note" id="tgState" style="margin:8px 0 0"></p>
     </div>
   </div>

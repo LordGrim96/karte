@@ -411,7 +411,7 @@ function renderMore() {
   const mine = terms.filter(t => t.car === prefs.car), due = mine.filter(t => termState(t).level > 0).length;
   set('terms', due ? `${due} fällig` : mine.length ? `${mine.length}` : 'Keine');
   set('prices', prefs.pLoc ? `${TYPES[prefs.pType]} · ${prefs.pRad} km` : 'Aus');
-  set('alarm', prefs.tg && prefs.tg.on ? 'Termine an' : '');
+  set('alarm', [prefs.alarm && prefs.alarm.savedAt ? (prefs.alarm.on ? 'Alarm an' : 'Alarm aus') : '', prefs.tg && prefs.tg.on ? 'Termine an' : ''].filter(Boolean).join(' · '));
   set('sync', prefs.sync ? 'Angemeldet' : 'Aus');
   set('backup', prefs.lastBackup ? dmy(prefs.lastBackup) : 'Nie');
   set('look', (ACCENTS[prefs.accent] || ACCENTS.gruen).name);
@@ -544,17 +544,6 @@ function fillLiterFromPrice(force) {
 $('f-cost').addEventListener('input', () => fillLiterFromPrice(false));
 $('f-liter').addEventListener('input', () => { $('f-liter').dataset.auto = ''; });
 
-/* Koordinaten für den Telegram-Alarm */
-$('alarmPos').onclick = async () => {
-  const out = $('alarmPosOut');
-  try {
-    const p = prefs.pLoc && !prefs.pLoc.gps ? prefs.pLoc : await getPosition();
-    const lat = p.lat.toFixed(3), lng = p.lng.toFixed(3);
-    out.innerHTML = `ALARM_LAT = <b>${lat}</b><br>ALARM_LNG = <b>${lng}</b><br><button class="linkbtn" type="button" id="alarmCopy">Kopieren</button>`;
-    out.hidden = false;
-    $('alarmCopy').onclick = () => navigator.clipboard?.writeText(`ALARM_LAT=${lat}\nALARM_LNG=${lng}`).then(() => toast('Kopiert ✓'), () => toast('Bitte von Hand abschreiben'));
-  } catch (e) { out.textContent = e.message + ' – du kannst auch unter „Spritpreise“ einen Ort suchen.'; out.hidden = false; }
-};
 $('list').addEventListener('click', e => { const b = e.target.closest('.entry'); if (b) openSheet(entries.find(x => x.id === b.dataset.id)); });
 
 $('form').addEventListener('submit', ev => {
@@ -1342,9 +1331,64 @@ $('tgCode').onchange = () => {
   if (c && !/^[0-9a-f]{16}$/.test(c)) return toast('Der Code hat 16 Zeichen (0–9, a–f) – schreib deinem Bot /code');
   prefs.tg = { ...(prefs.tg || {}), code: c }; savePrefs();
 };
-$('tgSend').onclick = () => { $('tgCode').onchange(); if (!(prefs.tg && prefs.tg.on)) { prefs.tg = { ...(prefs.tg || {}), on: true }; savePrefs(); } pushReminders(true); renderTg(); };
+$('tgSend').onclick = () => { if (!(prefs.tg && prefs.tg.on)) { prefs.tg = { ...(prefs.tg || {}), on: true }; savePrefs(); } pushReminders(true); renderTg(); };
 renderTg();
 window.tgReady = true;
+
+/* ---------- Preis-Alarm direkt in der App einstellen ---------- */
+prefs.alarm = Object.assign({ on: true, fuel: prefs.pType === 'diesel' ? 'd' : 'b', rad: 10, max: null, lat: null, lng: null, label: '' }, prefs.alarm || {});
+function renderAlarm(msg) {
+  const a = prefs.alarm;
+  $('alOn').checked = a.on;
+  document.querySelectorAll('#alFuel button').forEach(b => b.classList.toggle('on', b.dataset.f === a.fuel));
+  document.querySelectorAll('#alRad button').forEach(b => b.classList.toggle('on', +b.dataset.r === a.rad));
+  $('alMax').value = a.max ? String(a.max).replace('.', ',') : '';
+  $('alPlace').textContent = a.lat != null ? `📍 ${a.label || 'Gespeicherter Ort'}` : 'Noch kein Ort gewählt.';
+  try { renderMore(); } catch {}
+  $('alState').textContent = msg != null ? msg : a.savedAt ? `Gespeichert: ${new Date(a.savedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
+}
+const botCode = () => { const c = $('tgCode').value.trim().toLowerCase(); return /^[0-9a-f]{16}$/.test(c) ? c : ''; };
+async function botCall(path, method, body) {
+  const code = botCode();
+  if (!code) throw new Error('Bitte oben zuerst den Code vom Bot eintragen (/code)');
+  const r = await fetch(PROXY_DEFAULT + path, { method, headers: { 'Content-Type': 'application/json', 'X-Bot-Code': code }, body: body && JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status);
+  return j;
+}
+$('alOn').onchange = () => { prefs.alarm.on = $('alOn').checked; savePrefs(); };
+$('alFuel').onclick = e => { const b = e.target.closest('button'); if (!b) return; prefs.alarm.fuel = b.dataset.f; savePrefs(); renderAlarm(''); };
+$('alRad').onclick = e => { const b = e.target.closest('button'); if (!b) return; prefs.alarm.rad = +b.dataset.r; savePrefs(); renderAlarm(''); };
+$('alGps').onclick = async () => {
+  try { const p = await getPosition(); Object.assign(prefs.alarm, { lat: p.lat, lng: p.lng, label: 'Dein aktueller Standort' }); savePrefs(); renderAlarm(''); }
+  catch (e) { toast(e.message + ' – oder „Wie Spritpreise“ wählen', 3500); }
+};
+$('alHome').onclick = async () => {
+  const l = prefs.pLoc;
+  if (!l) return toast('Unter „Spritpreise“ ist noch kein Ort eingestellt');
+  if (l.gps) return $('alGps').onclick();
+  Object.assign(prefs.alarm, { lat: l.lat, lng: l.lng, label: l.label || 'Ort aus Spritpreise' }); savePrefs(); renderAlarm('');
+};
+async function saveAlarm() {
+  const a = prefs.alarm, m = parseNum($('alMax').value);
+  if (Number.isNaN(m) || (m != null && !(m > 0.5 && m < 4))) throw new Error('Wunschpreis bitte als Zahl, z. B. 1,75');
+  if (!botCode()) throw new Error('Bitte oben zuerst den Code vom Bot eintragen (/code)');
+  if (a.lat == null) throw new Error('Bitte zuerst einen Ort wählen (📍 Hier oder 🏠 Wie Spritpreise)');
+  a.max = m; a.on = $('alOn').checked;
+  await botCall('/alarm-config', 'PUT', { on: a.on, lat: a.lat, lng: a.lng, rad: a.rad, fuel: a.fuel, max: a.max });
+  prefs.tg = { ...(prefs.tg || {}), code: botCode() };
+  a.savedAt = Date.now(); savePrefs();
+}
+$('alSave').onclick = async () => {
+  try { await saveAlarm(); renderAlarm(); toast('Preis-Alarm gespeichert ✓'); }
+  catch (e) { renderAlarm('⚠️ ' + (/fetch|network|load/i.test(e.message) ? 'Keine Verbindung zum Worker' : e.message)); }
+};
+$('alTest').onclick = async () => {
+  renderAlarm('Schicke Test …');
+  try { await saveAlarm(); const j = await botCall('/alarm-run', 'POST'); renderAlarm('✓ ' + (j.msg || 'gesendet') + ' – schau in Telegram'); }
+  catch (e) { renderAlarm('⚠️ ' + (/fetch|network|load/i.test(e.message) ? 'Keine Verbindung zum Worker' : e.message)); }
+};
+renderAlarm();
 if (prefs.tg && prefs.tg.on && Date.now() - (prefs.tg.at || 0) > 864e5) pushReminders(false);   // einmal täglich abgleichen
 
 /* Speicher schützen: Browser bitten, die Daten nicht automatisch zu löschen */
